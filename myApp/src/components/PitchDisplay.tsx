@@ -48,7 +48,7 @@ const PitchDisplay: React.FC<ContainerProps> = ({
       ) : (
         <div className="pitch-placeholder">
           <p>
-            Press <strong>Start listening</strong> to load a pitch.
+            Press <strong>Start your guess</strong> when you’re ready to answer.
           </p>
         </div>
       )}

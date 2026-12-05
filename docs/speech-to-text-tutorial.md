@@ -5,9 +5,10 @@ it needs, and how to present it. It also documents the "grown-up" alternative
 (Google Cloud Speech-to-Text API) in case we ever outgrow the free option.
 
 ** TL;DR **
-We use the **Web Speech API** built into Chrome — it is Google's speech
-recognition, it costs **nothing**, and it needs **no cloud accounts, API keys, or
-billing**. All we need is Chrome, a microphone, and `localhost` (or HTTPS).
+We use the **Web Speech API** built into Chrome/Edge — it is the browser's
+built-in speech recognition, it costs **nothing**, and it needs **no cloud
+accounts, API keys, or billing**. All we need is a supported browser, a
+microphone, and `localhost` (or HTTPS).
 
 ---
 
@@ -20,7 +21,7 @@ There are two "Google" speech-to-text options, and they are easy to confuse:
 | Cost | Free | Pay-per-usage (~$0.024–$0.096 per 15 s of audio; check [pricing](https://cloud.google.com/speech-to-text/pricing)) |
 | Configuration | None | GCP project + billing account + enabled API + credentials |
 | Setup time | ~1 minute | ~30–60 minutes the first time |
-| Where it runs | Inside the browser (Chrome); audio is sent to Google's recognition servers automatically | Your own backend code calls Google's API with credentials |
+| Where it runs | Inside the browser (Chrome/Edge); Chrome's default implementation sends audio to Google's recognition servers | Your own backend code calls Google's API with credentials |
 | Custom vocabulary ("curveball", "slider"…) | Not supported — we do our own fuzzy matching (see Part 3) | Yes — `speechContexts` with word boosting |
 | Accuracy/controls | Very good for general speech | Better, plus models, timestamps, diarization, 125+ languages |
 | Reliability | No SLA — fine for a class project | SLA-backed, production-grade |
@@ -31,10 +32,10 @@ configuration is documented in Part 5 anyway, because it's great interview/demo
 material and a natural "next step" for the project.
 
 > Honest framing for your presentation: the Web Speech API is *not* a separate
-> Google product — it is a browser window onto the same Google speech
-> recognition that powers "Hey Google" and voice typing. Chrome captures the
-> mic, streams audio to Google, and hands back text. We just never see a bill
-> or an API key.
+> Google product — it is a browser API. In Chrome/Edge it captures the mic,
+> streams audio to Google's speech service, and hands back text, so it needs a
+> working browser speech service and an internet connection. We just never see a
+> bill or an API key.
 
 ---
 
@@ -42,16 +43,37 @@ material and a natural "next step" for the project.
 
 For **our** implementation, here is the complete configuration list:
 
-1. **Google Chrome** (or any Chromium browser — Edge, Brave, Arc).
-   Firefox and Safari do not support the Web Speech API.
+1. **Google Chrome or Microsoft Edge** — the only supported browsers. Other
+   Chromium browsers (Brave, Arc, Vivaldi, plain Chromium) may expose the API
+   constructor but do not ship a working recognition service. The app detects
+   them and asks the user to switch to Chrome or Edge.
 2. **A secure context**: `https://` or `localhost`.
    `npm run dev` serves the app on `http://localhost:5173`, which counts as
    secure. Opening the built files via `file://` will *not* work.
 3. **A working microphone** and permission for the page to use it
    (Chrome shows a permission prompt the first time you press Start).
-4. **An internet connection** (the audio goes to Google's servers).
+4. **An internet connection** — Chrome/Edge send the audio to Google's speech
+   service.
 
 That's it. No GCP project, no billing, no API key, no environment variables.
+
+### Browser support
+
+- **Chrome / Edge desktop:** supported.
+- **Chrome on Android:** works, but `continuous` has no effect, so the hook's
+  automatic restart keeps the session alive.
+- **Firefox 160+ / Safari 14.1+:** expose the API, but they are blocked by the
+  app's Chrome/Edge check.
+- **Brave / Arc / Vivaldi / plain Chromium:** not supported. They often expose
+  the constructor without a working speech backend, which produces a misleading
+  `network` error.
+- **Opera:** not supported.
+
+The app first checks the browser via User-Agent Client Hints (falling back to
+the user agent), then checks
+`window.SpeechRecognition ?? window.webkitSpeechRecognition`. If the browser is
+not Chrome or Edge, the mic button is disabled and the page tells the user to
+switch.
 
 ### If you want to demo "what real cloud setup looks like"
 
@@ -73,7 +95,7 @@ Compare that with our app, where you press one button and talk.
 ### Architecture
 
 ```text
- ┌────────────────────────── Chrome ───────────────────────────┐
+ ┌─────────────────────── Chrome / Edge ───────────────────────┐
  │                                                             │
  │  Home.tsx (UI: mic button, live transcript, results)        │
  │     ▲                                                       │
@@ -106,8 +128,9 @@ const SpeechRecognition =
   window.SpeechRecognition ?? window.webkitSpeechRecognition;
 ```
 
-(The `webkit` prefix is why it "feels experimental" — it was never standardized,
-which is also why only Chromium browsers have it.)
+(The `webkit` prefix is why it "feels experimental." Chrome/Edge now expose the
+unprefixed standard API; Safari still uses the prefixed constructor, and
+Firefox 160+ exposes the standard one.)
 
 The hook configures it like this:
 
@@ -118,13 +141,19 @@ recognition.interimResults = true;  // stream partial results as we speak
 recognition.lang = 'en-US';
 ```
 
+The app only starts the recognizer in Chrome or Edge. `Home.tsx` checks the
+browser first (via `src/lib/browserSupport.ts`) and disables the mic button
+everywhere else, so other Chromium forks never reach the misleading `network`
+error. `Home.tsx` also turns speech errors such as `not-allowed` and `network`
+into plain-English messages.
+
 Three events drive everything:
 
 | Event | What it gives us | What the hook does |
 |---|---|---|
 | `onresult` | `isFinal` flag + `transcript` + recognizer `confidence` | Final text is appended to `finalTranscript`; partial text goes to `interimTranscript` for live "subtitles" |
-| `onerror` | `not-allowed`, `no-speech`, `network`… | Fatal errors (`not-allowed`) stop the session and show a friendly message; `no-speech` is ignored because it just means a quiet gap |
-| `onend` | (no data) | **The important one:** Chrome silently ends the session after a few seconds of silence, even with `continuous = true`. The hook restarts automatically as long as the user hasn't pressed Stop |
+| `onerror` | `not-allowed`, `no-speech`, `network`… | Fatal errors (`not-allowed`, `network`, `audio-capture`, etc.) stop the session and show a friendly message; `no-speech` is ignored because it just means a quiet gap |
+| `onend` | (no data) | **The important one:** Chrome may silently end the session after a few seconds of silence, even with `continuous = true`. The hook restarts automatically (with a short backoff) unless the user pressed Stop or a fatal error occurred |
 
 #### 2. `src/lib/pitchMatcher.ts` — turning words into pitch names
 
@@ -166,8 +195,8 @@ npm install        # first time only
 npm run dev        # starts Vite on http://localhost:5173
 ```
 
-Open **http://localhost:5173** in **Chrome**, press **Start listening**, allow
-the microphone, and say things like:
+Open **http://localhost:5173** in **Chrome or Edge**, press **Start your guess**
+when you are ready to answer, allow the microphone, and say things like:
 
 - "fastball" (exact)
 - "festival" (sound-alike — gets a laugh when you explain it)
@@ -276,9 +305,11 @@ and the classic [Google codelab lab GSP125](https://www.cloudskillsboost.google/
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Nothing happens; console says `SpeechRecognition is undefined` | Firefox/Safari | Use Chrome |
+| Nothing happens; console says `SpeechRecognition is undefined` | The browser has no Web Speech API constructor | Use the latest Chrome or Edge |
 | `not-allowed` error | Mic permission denied | Click the 📌 icon in the address bar → allow microphone → reload |
-| Works once, then goes silent | Chrome auto-stopped on silence | Our hook auto-restarts; if it doesn't, press Stop/Start |
+| Works once, then goes silent | Chrome auto-stopped on silence | The mic now only runs for one guess attempt; our hook also auto-restarts, and if it still stalls press **Cancel guess** then **Start your guess** again |
+| The page says "This app only supports speech recognition in Google Chrome or Microsoft Edge" | The browser is not Chrome/Edge, or it is Brave (which masks its user agent) | Open the app in Chrome or Edge |
+| `network` error: "Couldn't reach the browser's speech service" | The browser is a Chromium build without a speech service (common on Linux), or Chrome/Edge cannot reach Google's speech servers | Use Chrome or Edge. If you are already in Chrome/Edge, check the internet connection and disable VPNs/proxies that block the service |
 | Transcripts work at home, fail in the classroom | Guest/locked-down Chrome policies, or no Wi-Fi | Test the venue beforehand; use a personal hotspot as backup |
 | "I said fastball, it heard festival" | Classic recognizer substitution | That's *why* the sound-alike list exists — show the Raw transcript card to the class |
 | App works from `npm run dev` but not from a build opened as files | Not a secure context | Serve the build over `http://localhost` (e.g. `npm run preview`) or HTTPS |

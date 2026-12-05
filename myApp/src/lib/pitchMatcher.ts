@@ -63,7 +63,7 @@ function sameNumbers(a: string, b: string): boolean {
  * Normalization removes spaces and hyphens, so this lets
  * "4-seam-fastball", "4 seam fastball" and "4seamfastball" all match.
  */
-function tokensForCandidate(normalized: string[], start: number, candidate: string): number {
+export function tokensForCandidate(normalized: string[], start: number, candidate: string): number {
   if (!candidate) return 0;
 
   let combined = '';

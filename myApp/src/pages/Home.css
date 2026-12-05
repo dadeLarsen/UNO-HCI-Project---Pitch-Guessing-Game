@@ -1,9 +1,21 @@
 ion-content {
-  --background: #f4f6f8;
+  --background: var(--app-page-background);
 }
 
-ion-header {
-  display: none;
+ion-header ion-toolbar {
+  --background: var(--app-page-background);
+}
+
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-brand img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
 }
 
 .game-shell {
@@ -28,9 +40,9 @@ ion-header {
   min-height: 360px;
   margin: 0;
   overflow: hidden;
-  border: 2px solid #29313a;
+  border: 2px solid var(--app-pitch-border);
   border-radius: 34px;
-  background: #202a35;
+  background: var(--app-pitch-background);
   box-shadow: none;
 }
 
@@ -49,7 +61,7 @@ ion-header {
   height: 100%;
   min-height: 320px;
   padding: 24px;
-  color: #cbd5e1;
+  color: var(--app-pitch-placeholder);
   text-align: center;
 }
 
@@ -63,8 +75,8 @@ ion-header {
   gap: 4px;
   padding: 10px 24px;
   border-radius: 14px;
-  color: #fff;
-  background: rgb(25 33 42 / 88%);
+  color: var(--app-overlay-text);
+  background: var(--app-overlay-background);
   transform: translateX(-50%);
   white-space: nowrap;
 }
@@ -79,12 +91,17 @@ ion-header {
   font-size: 1.25rem;
 }
 
+.result-detail {
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
 .matcher-panel {
   flex: 0 0 auto;
   padding: 16px 20px;
-  border: 2px solid #29313a;
+  border: 2px solid var(--app-panel-border);
   border-radius: 14px;
-  background: var(--ion-background-color, #fff);
+  background: var(--app-panel-background);
 }
 
 .matcher-heading {
@@ -106,6 +123,12 @@ ion-header {
 .matcher-heading h1 {
   margin: 0;
   font-size: clamp(1.05rem, 2vw, 1.35rem);
+}
+
+.answer-hint {
+  margin: 4px 0 0;
+  color: var(--ion-color-medium);
+  font-size: 0.85rem;
 }
 
 .mic-controls {
@@ -169,6 +192,44 @@ ion-header {
 
 .guess-list ion-chip span {
   margin-left: 4px;
+}
+
+.mode-menu {
+  min-width: 250px;
+  padding: 8px 0;
+}
+
+.mode-menu > .eyebrow {
+  margin: 0;
+  padding: 0 16px;
+}
+
+.mode-list {
+  --background: transparent;
+  background: transparent;
+}
+
+.mode-list ion-item {
+  --background: transparent;
+  --padding-start: 16px;
+  --padding-end: 16px;
+}
+
+.mode-list h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.mode-list p {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+}
+
+.mode-note {
+  margin: 4px 16px 0;
+  color: var(--ion-color-medium);
+  font-size: 0.8rem;
+  line-height: 1.35;
 }
 
 @media (max-width: 600px) {

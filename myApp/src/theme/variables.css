@@ -1,2 +1,33 @@
 /* For information on how to create your own theme, please refer to:
 http://ionicframework.com/docs/theming/ */
+
+/*
+ * App-level color tokens.
+ *
+ * Ionic's dark.system.css already swaps its component palette when the OS
+ * prefers dark. These tokens do the same for the custom surfaces in Home.css
+ * so the game stays readable in either color scheme.
+ */
+:root {
+  --app-page-background: #f4f6f8;
+  --app-panel-background: #ffffff;
+  --app-panel-border: #29313a;
+  --app-pitch-background: #202a35;
+  --app-pitch-border: #29313a;
+  --app-pitch-placeholder: #cbd5e1;
+  --app-overlay-background: rgb(25 33 42 / 88%);
+  --app-overlay-text: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --app-page-background: #121212;
+    --app-panel-background: #1e1e1e;
+    --app-panel-border: #3c4552;
+    --app-pitch-background: #0f151c;
+    --app-pitch-border: #3c4552;
+    --app-pitch-placeholder: #cbd5e1;
+    --app-overlay-background: rgb(15 21 28 / 92%);
+    --app-overlay-text: #ffffff;
+  }
+}

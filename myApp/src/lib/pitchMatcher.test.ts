@@ -30,36 +30,36 @@ describe('editDistance', () => {
 
 describe('matchPitches', () => {
   it('finds an exact pitch name', () => {
-    const matches = matchPitches('I threw a fastball right past him');
+    const matches = matchPitches('I threw a curveball right past him');
     expect(matches).toHaveLength(1);
-    expect(matches[0].pitch).toBe('fastball');
+    expect(matches[0].pitch).toBe('curveball');
     expect(matches[0].method).toBe('exact');
   });
 
-  it('accepts the hand-written sound-alike word "festival"', () => {
-    const matches = matchPitches('that was a festival');
+  it('accepts the hand-written sound-alike word "slither"', () => {
+    const matches = matchPitches('that was a slither');
     expect(matches).toHaveLength(1);
-    expect(matches[0].pitch).toBe('fastball');
+    expect(matches[0].pitch).toBe('slider');
     expect(matches[0].method).toBe('sound-alike');
   });
 
-  it('joins a prefix word with a following suffix word ("fast ball")', () => {
-    const matches = matchPitches('he hit my fast ball');
+  it('joins a prefix word with a following suffix word ("curve ball")', () => {
+    const matches = matchPitches('he hit my curve ball');
     expect(matches).toHaveLength(1);
-    expect(matches[0].pitch).toBe('fastball');
-    expect(matches[0].matchedWord).toBe('fast ball');
+    expect(matches[0].pitch).toBe('curveball');
+    expect(matches[0].matchedWord).toBe('curve ball');
   });
 
-  it('forgives a slightly mangled transcription ("fastboll")', () => {
-    const matches = matchPitches('fastboll');
+  it('forgives a slightly mangled transcription ("slidder")', () => {
+    const matches = matchPitches('slidder');
     expect(matches).toHaveLength(1);
-    expect(matches[0].pitch).toBe('fastball');
+    expect(matches[0].pitch).toBe('slider');
     expect(matches[0].method).toBe('fuzzy');
   });
 
   it('finds multiple pitches in one sentence', () => {
-    const matches = matchPitches('a fastball then a festival');
-    expect(matches.map(m => m.pitch)).toEqual(['fastball', 'fastball']);
+    const matches = matchPitches('a slider then a slither');
+    expect(matches.map(m => m.pitch)).toEqual(['slider', 'slider']);
   });
 
   it('recognizes every pitch family from the pitch display', () => {

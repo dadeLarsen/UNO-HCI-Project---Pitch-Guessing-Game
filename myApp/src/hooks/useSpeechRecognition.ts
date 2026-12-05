@@ -45,11 +45,37 @@ interface SpeechRecognitionLike {
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 
-/** Errors that mean "stop trying", as opposed to ones we can recover from. */
-const FATAL_ERRORS = new Set(['not-allowed', 'service-not-allowed']);
+/**
+ * Errors that won't fix themselves by restarting. Stop listening so the user
+ * can retry manually instead of spinning in a tight restart loop.
+ */
+const FATAL_ERRORS = new Set([
+  'not-allowed',
+  'service-not-allowed',
+  'audio-capture',
+  'network',
+  'language-not-supported',
+  'bad-grammar',
+]);
+
+/** Backoff before transparently restarting a session Chrome ended itself. */
+const RESTART_BASE_DELAY_MS = 300;
+const RESTART_MAX_DELAY_MS = 2000;
+/**
+ * A session that stayed alive at least this long really was reading the mic,
+ * even if the user said nothing. Treat it as healthy and reset the backoff so
+ * a long silent pause can't stretch every restart further and further apart.
+ */
+const HEALTHY_SESSION_MS = 1000;
+/**
+ * Give up only after this many back-to-back sessions failed to even start.
+ * A transient InvalidStateError (the previous session is still shutting down)
+ * is retried instead of ending the whole listening session.
+ */
+const MAX_FAILED_STARTS = 5;
 
 export interface SpeechRecognitionState {
-  /** True when the browser supports the Web Speech API (Chrome does; Firefox does not). */
+  /** True when this browser exposes a Web Speech API recognizer constructor. */
   isSupported: boolean;
   /** True while we are actively listening (including automatic restarts). */
   isListening: boolean;
@@ -72,7 +98,11 @@ export interface SpeechRecognitionApi extends SpeechRecognitionState {
  *
  * Chrome stops the recognizer after a few seconds of silence even when
  * `continuous` is true, so we listen for the `end` event and transparently
- * restart as long as the user hasn't pressed Stop.
+ * start a brand-new recognizer (a fresh instance per session, with a short
+ * backoff) unless the user pressed Stop or the browser reported an
+ * unrecoverable error such as `network`. Reusing the ended instance is what
+ * used to leave the app silently not recording after a quiet stretch: Chrome
+ * often throws or goes dormant when the same object is started again.
  */
 export function useSpeechRecognition(lang = 'en-US'): SpeechRecognitionApi {
   const getConstructor = useCallback((): SpeechRecognitionCtor | null => {
@@ -89,12 +119,52 @@ export function useSpeechRecognition(lang = 'en-US'): SpeechRecognitionApi {
   const [finalTranscript, setFinalTranscript] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // Refs so the event handlers (created once per recognition instance) always
-  // see the latest values without needing to re-create the recognizer.
+  // Refs so the event handlers always see the latest values without needing to
+  // recreate the recognizer (a fresh one is created for every session).
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const shouldListenRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
+  // Tracks back-to-back failures so we don't hammer the browser when the
+  // speech service is unavailable, and resets after a healthy session.
+  const failedStartsRef = useRef(0);
+  const sessionStartedAtRef = useRef(0);
+  // Lets the event handlers relaunch without depending on a callback that is
+  // defined later (the recognizer and launcher are mutually recursive).
+  const launchRef = useRef<() => void>(() => {});
   const langRef = useRef(lang);
   langRef.current = lang;
+
+  const cancelPendingRestart = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleRestart = useCallback(() => {
+    if (!shouldListenRef.current) return;
+    if (restartTimerRef.current !== null) return;
+
+    const delay = Math.min(
+      RESTART_BASE_DELAY_MS * 2 ** failedStartsRef.current,
+      RESTART_MAX_DELAY_MS,
+    );
+    failedStartsRef.current += 1;
+
+    restartTimerRef.current = window.setTimeout(() => {
+      restartTimerRef.current = null;
+      if (!shouldListenRef.current) return;
+      launchRef.current();
+    }, delay);
+  }, []);
+
+  const stopListening = useCallback(() => {
+    shouldListenRef.current = false;
+    cancelPendingRestart();
+    failedStartsRef.current = 0;
+    setIsListening(false);
+    setInterimTranscript('');
+  }, [cancelPendingRestart]);
 
   const createRecognition = useCallback((): SpeechRecognitionLike | null => {
     const Ctor = getConstructor();
@@ -106,6 +176,9 @@ export function useSpeechRecognition(lang = 'en-US'): SpeechRecognitionApi {
     recognition.lang = langRef.current;
 
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
+      // Ignore late events from an instance we've already replaced or stopped.
+      if (recognitionRef.current !== recognition) return;
+
       let interim = '';
       let finalText = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -122,12 +195,15 @@ export function useSpeechRecognition(lang = 'en-US'): SpeechRecognitionApi {
         setFinalTranscript(prev => (prev ? `${prev} ${finalText}` : finalText));
       }
       setInterimTranscript(interim);
+      // A session that produced speech is healthy, so reset the restart backoff.
+      failedStartsRef.current = 0;
     };
 
     recognition.onerror = (event: SpeechRecognitionErrorEventLike) => {
+      if (recognitionRef.current !== recognition) return;
+
       if (FATAL_ERRORS.has(event.error)) {
-        shouldListenRef.current = false;
-        setIsListening(false);
+        stopListening();
       }
       // "no-speech" and "aborted" are normal during quiet gaps — don't scare the user.
       if (event.error !== 'no-speech' && event.error !== 'aborted') {
@@ -136,50 +212,91 @@ export function useSpeechRecognition(lang = 'en-US'): SpeechRecognitionApi {
     };
 
     recognition.onend = () => {
+      // Ignore events from an instance we've already replaced or stopped.
+      if (recognitionRef.current !== recognition) return;
+
       // Chrome ended the session (silence timeout, stream limit, etc.).
-      // If the user still wants to listen, start a fresh session.
-      if (shouldListenRef.current) {
-        try {
-          recognition.start();
-        } catch {
-          setIsListening(false);
-          shouldListenRef.current = false;
-        }
-      } else {
-        setIsListening(false);
-        setInterimTranscript('');
+      // If the user still wants to listen, start a brand new session.
+      if (!shouldListenRef.current) {
+        stopListening();
+        return;
       }
+
+      // A session that stayed alive long enough was really reading the mic,
+      // even if nothing was said. Resetting here keeps silent gaps from
+      // stretching the restart delay until the app looks frozen.
+      if (Date.now() - sessionStartedAtRef.current >= HEALTHY_SESSION_MS) {
+        failedStartsRef.current = 0;
+      }
+
+      scheduleRestart();
     };
 
     return recognition;
-  }, [getConstructor]);
+  }, [getConstructor, scheduleRestart, stopListening]);
+
+  const launchSession = useCallback(() => {
+    // Create a new recognizer for every session. Chrome does not reliably
+    // restart the same instance after it has ended (after a silence timeout it
+    // can throw InvalidStateError or simply never produce events again), so a
+    // fresh object is the only dependable way to keep listening.
+    const recognition = createRecognition();
+    if (!recognition) {
+      stopListening();
+      setError('unsupported');
+      return;
+    }
+
+    recognitionRef.current = recognition;
+    sessionStartedAtRef.current = Date.now();
+    // Mark listening before start() so a synchronous error event can still
+    // correctly flip it back off.
+    setIsListening(true);
+
+    try {
+      recognition.start();
+    } catch {
+      // The previous session may still be shutting down. Throw this instance
+      // away and retry with a new one instead of ending the whole session.
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+      }
+      try {
+        recognition.abort();
+      } catch {
+        // abort() can throw if the instance never entered a running state.
+      }
+      if (failedStartsRef.current >= MAX_FAILED_STARTS) {
+        stopListening();
+      } else {
+        scheduleRestart();
+      }
+    }
+  }, [createRecognition, scheduleRestart, stopListening]);
+
+  launchRef.current = launchSession;
 
   const start = useCallback(() => {
     if (!isSupported) {
       setError('unsupported');
       return;
     }
+    if (shouldListenRef.current) return;
+
+    cancelPendingRestart();
+    failedStartsRef.current = 0;
     shouldListenRef.current = true;
     setError(null);
-    if (!recognitionRef.current) {
-      recognitionRef.current = createRecognition();
-    }
-    try {
-      recognitionRef.current?.start();
-      setIsListening(true);
-    } catch {
-      // start() throws InvalidStateError if a session is already running —
-      // that's fine, we're already listening.
-      setIsListening(true);
-    }
-  }, [createRecognition, isSupported]);
+    setInterimTranscript('');
+    launchSession();
+  }, [cancelPendingRestart, isSupported, launchSession]);
 
   const stop = useCallback(() => {
-    shouldListenRef.current = false;
-    recognitionRef.current?.stop();
-    setIsListening(false);
-    setInterimTranscript('');
-  }, []);
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    stopListening();
+    recognition?.stop();
+  }, [stopListening]);
 
   const clear = useCallback(() => {
     setFinalTranscript('');
@@ -187,13 +304,16 @@ export function useSpeechRecognition(lang = 'en-US'): SpeechRecognitionApi {
     setError(null);
   }, []);
 
-  // Never leave a recognizer running if the component unmounts.
+  // Never leave a recognizer (or pending restart) running if we unmount.
   useEffect(() => {
     return () => {
       shouldListenRef.current = false;
-      recognitionRef.current?.abort();
+      cancelPendingRestart();
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      recognition?.abort();
     };
-  }, []);
+  }, [cancelPendingRestart]);
 
   return { isSupported, isListening, interimTranscript, finalTranscript, error, start, stop, clear };
 }
